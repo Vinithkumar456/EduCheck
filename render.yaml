@@ -3,28 +3,20 @@ services:
     name: educheck
     env: node
     plan: free
-    # Build commands: install Python, Node deps, build frontend
     buildCommand: |
       apt-get update && apt-get install -y python3 python3-pip
       pip3 install numpy scipy scikit-learn transformers torch regex || true
-      cd frontend
       npm install
-      npm run build
-      cd ..
+      npx vite build
       npm install
-    # Start command: backend serves frontend + APIs
-    startCommand: cd frontend && npm start
+    startCommand: npm run start
     envVars:
-      # MongoDB
       - key: MONGODB_URI
         sync: false
-      # JWT Secret
       - key: JWT_SECRET
         sync: false
-      # Gemini API Key
       - key: GEMINI_API_KEY
         sync: false
-      # Server settings
       - key: NODE_ENV
         value: production
       - key: PORT
