@@ -7,8 +7,6 @@ services:
       apt-get update && apt-get install -y python3 python3-pip
       pip3 install numpy scipy scikit-learn transformers torch regex || true
       npm install
-      npx vite build
-      npm install
     startCommand: npm run start
     envVars:
       - key: MONGODB_URI
