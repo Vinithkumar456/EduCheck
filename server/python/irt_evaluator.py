@@ -12,7 +12,8 @@ class IRTEvaluator:
     def __init__(self):
         self.max_iterations = 100
         self.tolerance = 0.001
-        self.em_iterations = 50  # For batch parameter estimation
+        self.em_iterations = 20  # Reduced from 50 for faster convergence
+        self.em_tolerance = 0.01  # Convergence threshold for EM
     
     def probability(self, ability, discrimination, difficulty, guessing=0.0):
         """
@@ -44,19 +45,33 @@ class IRTEvaluator:
         Estimate student ability using Maximum Likelihood Estimation (3PL)
         Returns ability estimate (theta)
         """
+        # Handle perfect scores (all correct or all wrong)
+        correct_count = np.sum(responses == 1)
+        total_count = len(responses)
+        
+        if correct_count == total_count:
+            # All correct - high ability
+            return 3.0
+        if correct_count == 0:
+            # All wrong - low ability
+            return -3.0
+        
         # Initial guess
         initial_ability = 0.0
         
-        # Optimize using scipy
+        # Optimize using scipy with bounds
         result = minimize(
             self.log_likelihood,
             initial_ability,
             args=(responses, discriminations, difficulties, guessings),
-            method='BFGS',
+            method='L-BFGS-B',  # Use bounded method
+            bounds=[(-4.0, 4.0)],  # Constrain ability to reasonable range
             options={'maxiter': self.max_iterations}
         )
         
-        return result.x[0]
+        # Final bounds check
+        ability = np.clip(result.x[0], -3.0, 3.0)
+        return ability
     
     def information(self, ability, discrimination, difficulty, guessing=0.0):
         """Calculate Fisher information for 3PL"""
@@ -77,6 +92,7 @@ class IRTEvaluator:
             Dictionary with estimated parameters for each item
         """
         n_students, n_items = response_matrix.shape
+        print(f"Starting batch IRT estimation: {n_students} students, {n_items} items", file=sys.stderr, flush=True)
         
         # Initialize parameters
         difficulties = np.zeros(n_items)
@@ -84,8 +100,11 @@ class IRTEvaluator:
         guessings = np.full(n_items, 0.2)  # Start with 20% guessing
         abilities = np.zeros(n_students)
         
+        prev_difficulties = difficulties.copy()
+        
         # EM Algorithm
         for iteration in range(self.em_iterations):
+            print(f"EM iteration {iteration + 1}/{self.em_iterations}", file=sys.stderr, flush=True)
             # E-step: Estimate abilities given item parameters
             for s in range(n_students):
                 responses = response_matrix[s, :]
@@ -127,13 +146,29 @@ class IRTEvaluator:
                 result = differential_evolution(
                     item_likelihood,
                     bounds,
-                    maxiter=50,
-                    seed=42
+                    maxiter=30,  # Reduced from 50 for speed
+                    seed=42,
+                    workers=1,  # Single worker for stability
+                    polish=False  # Skip final polish for speed
                 )
                 
-                discriminations[i] = result.x[0]
-                difficulties[i] = result.x[1]
-                guessings[i] = result.x[2]
+                # Ensure parameters are within bounds
+                discriminations[i] = np.clip(result.x[0], 0.1, 3.0)
+                difficulties[i] = np.clip(result.x[1], -3.0, 3.0)
+                guessings[i] = np.clip(result.x[2], 0.0, 0.5)
+            
+            # Check convergence
+            if iteration > 0:
+                diff_change = np.mean(np.abs(difficulties - prev_difficulties))
+                if diff_change < self.em_tolerance:
+                    print(f"EM converged at iteration {iteration + 1}", file=sys.stderr, flush=True)
+                    break
+            prev_difficulties = difficulties.copy()
+        
+        print(f"Batch IRT estimation completed", file=sys.stderr, flush=True)
+        
+        # Ensure all abilities are within bounds
+        abilities = np.clip(abilities, -3.0, 3.0)
         
         return {
             'discriminations': discriminations.tolist(),

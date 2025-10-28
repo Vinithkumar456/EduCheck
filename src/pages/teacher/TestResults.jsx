@@ -158,6 +158,9 @@ const TestResults = () => {
                       <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                         IRT Ability
                       </th>
+                      <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">
+                        Actions
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="bg-white divide-y divide-gray-200">
@@ -226,6 +229,18 @@ const TestResults = () => {
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
                           {attempt.irtAbility ? attempt.irtAbility.toFixed(2) : 'N/A'}
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
+                          <Link
+                            to={`/teacher/tests/${id}/attempts/${attempt._id}/review`}
+                            className={`${
+                              attempt.status === 'flagged'
+                                ? 'text-red-600 hover:text-red-900 font-semibold'
+                                : 'text-purple-600 hover:text-purple-900'
+                            } mr-3`}
+                          >
+                            {attempt.status === 'flagged' ? '⚠️ Review (Flagged)' : '🔍 Review'}
+                          </Link>
                         </td>
                       </tr>
                     ))}

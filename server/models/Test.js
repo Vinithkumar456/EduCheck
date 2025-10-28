@@ -110,6 +110,13 @@ const testSchema = new mongoose.Schema({
     type: Date,
     default: Date.now,
   },
+  irtAutoUpdated: {
+    type: Boolean,
+    default: false, // Track if IRT was automatically updated after test ended
+  },
+  irtLastUpdated: {
+    type: Date, // Track when IRT parameters were last updated
+  },
 });
 
 const Test = mongoose.model('Test', testSchema);

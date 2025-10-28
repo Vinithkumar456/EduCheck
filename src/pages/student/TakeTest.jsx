@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import axios from 'axios';
-import ProctoringMonitor from '../../components/ProctoringMonitor';
+import MediaPipeProctoring from '../../components/MediaPipeProctoring';
 import CodeRunner from '../../components/CodeRunner';
 
 const TakeTest = () => {
@@ -16,6 +16,15 @@ const TakeTest = () => {
   const [submitting, setSubmitting] = useState(false);
   const timerRef = useRef(null);
   const startTimeRef = useRef({});
+  
+  // Proctoring data storage
+  const [proctoringData, setProctoringData] = useState({
+    violations: [],
+    screenshots: [],
+    tabSwitches: 0,
+    faceDetectionLogs: [],
+    attentionLogs: []
+  });
 
   useEffect(() => {
     fetchTestAndStart();
@@ -158,14 +167,25 @@ const TakeTest = () => {
     startTimeRef.current[index] = Date.now();
   };
 
-  const handleProctoringViolation = async (violation) => {
-    if (!attempt) return;
+  const handleProctoringViolation = (violation) => {
+    // Store violation locally
+    setProctoringData(prev => ({
+      ...prev,
+      violations: [...prev.violations, violation],
+      tabSwitches: violation.eventType === 'tab-switch' ? prev.tabSwitches + 1 : prev.tabSwitches
+    }));
+    
+    console.log('📝 Violation logged:', violation.eventType);
+  };
 
-    try {
-      await axios.post(`/api/student/attempts/${attempt._id}/proctoring`, violation);
-    } catch (error) {
-      console.error('Error logging proctoring event:', error);
-    }
+  const handleScreenshot = (screenshot) => {
+    // Store screenshot locally
+    setProctoringData(prev => ({
+      ...prev,
+      screenshots: [...prev.screenshots, screenshot]
+    }));
+    
+    console.log('📸 Screenshot stored:', screenshot.timestamp);
   };
 
   const handleSubmit = async () => {
@@ -179,8 +199,21 @@ const TakeTest = () => {
 
     try {
       await saveAnswer();
-      await axios.post(`/api/student/attempts/${attempt._id}/submit`);
-      alert('Test submitted successfully!');
+      
+      // Submit test with proctoring data (async mode for faster submission)
+      const response = await axios.post(`/api/student/attempts/${attempt._id}/submit`, {
+        proctoringData: proctoringData,
+        async: true  // Enable async evaluation
+      });
+      
+      console.log('✅ Test submitted with proctoring data:', {
+        violations: proctoringData.violations.length,
+        screenshots: proctoringData.screenshots.length,
+        tabSwitches: proctoringData.tabSwitches,
+        mode: 'async'
+      });
+      
+      alert('Test submitted successfully! Results will be available in 1-2 minutes.');
       navigate('/student/results');
     } catch (error) {
       console.error('Error submitting test:', error);
@@ -249,9 +282,13 @@ const TakeTest = () => {
         </div>
       </div>
 
-      {/* Proctoring Monitor */}
+      {/* AI Proctoring with MediaPipe */}
       {test.isProctored && (
-        <ProctoringMonitor onViolation={handleProctoringViolation} isActive={true} />
+        <MediaPipeProctoring 
+          onViolation={handleProctoringViolation} 
+          onScreenshot={handleScreenshot}
+          isActive={true} 
+        />
       )}
 
       {/* Main Content */}

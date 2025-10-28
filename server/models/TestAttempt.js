@@ -19,21 +19,34 @@ const answerSchema = new mongoose.Schema({
   },
   evaluationMethod: {
     type: String,
-    enum: ['irt', 'rule-based', 'ast', 'regex', 'gemini', 'python-interpreter', 't5', 'sbert', 'combined', 'error'],
+    enum: ['irt', 'rule-based', 'ast', 'regex', 'gemini', 'python-interpreter', 't5', 'sbert', 'combined', 'sbert+gemini', 'sbert+t5+gemini', 'error'],
   },
   timeTaken: {
     type: Number, // in seconds
   },
 });
 
-const proctoringDataSchema = new mongoose.Schema({
+const violationSchema = new mongoose.Schema({
   timestamp: {
     type: Date,
     default: Date.now,
   },
   eventType: {
     type: String,
-    enum: ['face-not-detected', 'multiple-faces', 'looking-away', 'tab-switch', 'suspicious-activity'],
+    enum: [
+      'face-not-detected',
+      'no-face',
+      'multiple-faces',
+      'looking-away',
+      'tab-switch',
+      'right-click',
+      'copy-attempt',
+      'paste-attempt',
+      'alt-tab',
+      'devtools',
+      'fullscreen-exit',
+      'suspicious-activity'
+    ],
   },
   severity: {
     type: String,
@@ -43,6 +56,31 @@ const proctoringDataSchema = new mongoose.Schema({
   details: {
     type: String,
   },
+});
+
+const screenshotSchema = new mongoose.Schema({
+  url: String,
+  timestamp: Date,
+});
+
+const faceDetectionLogSchema = new mongoose.Schema({
+  timestamp: Date,
+  faceDetected: Boolean,
+  faceCount: Number,
+});
+
+const attentionLogSchema = new mongoose.Schema({
+  timestamp: Date,
+  lookingAtScreen: Boolean,
+  headPose: String,
+});
+
+const proctoringDataSchema = new mongoose.Schema({
+  violations: [violationSchema],
+  screenshots: [screenshotSchema],
+  tabSwitches: { type: Number, default: 0 },
+  faceDetectionLogs: [faceDetectionLogSchema],
+  attentionLogs: [attentionLogSchema],
 });
 
 const testAttemptSchema = new mongoose.Schema({
@@ -78,10 +116,10 @@ const testAttemptSchema = new mongoose.Schema({
   },
   status: {
     type: String,
-    enum: ['in-progress', 'completed', 'evaluated', 'flagged'],
+    enum: ['in-progress', 'completed', 'evaluating', 'evaluated', 'flagged', 'error'],
     default: 'in-progress',
   },
-  proctoringData: [proctoringDataSchema],
+  proctoringData: proctoringDataSchema,
   proctoringScore: {
     type: Number,
     default: 100, // Starts at 100, deductions for violations

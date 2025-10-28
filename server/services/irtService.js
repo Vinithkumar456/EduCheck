@@ -18,14 +18,31 @@ class IRTService {
 
   // Estimate student ability using Maximum Likelihood Estimation
   estimateAbility(responses, questions) {
+    // Debug logging
+    const correctCount = responses.reduce((sum, r) => sum + r, 0);
+    const totalQuestions = responses.length;
+    console.log(`[IRT Debug] Responses: [${responses.join(',')}], Correct: ${correctCount}/${totalQuestions}`);
+    
     // For very few questions (1-2), use simple scoring instead of MLE
     if (questions.length <= 2) {
-      const correctCount = responses.reduce((sum, r) => sum + r, 0);
-      const totalQuestions = responses.length;
       // Map percentage correct to ability scale (-3 to +3)
       const percentage = correctCount / totalQuestions;
       // Convert to ability: 0% = -2, 50% = 0, 100% = +2
-      return (percentage - 0.5) * 4;
+      const ability = (percentage - 0.5) * 4;
+      console.log(`[IRT Debug] Few questions, simple scoring: ability = ${ability.toFixed(2)}`);
+      return ability;
+    }
+    
+    // Handle perfect scores (all correct or all wrong)
+    if (correctCount === totalQuestions) {
+      // All correct - high ability
+      console.log(`[IRT Debug] Perfect score (${totalQuestions}/${totalQuestions}), ability = 3.0`);
+      return 3.0;
+    }
+    if (correctCount === 0) {
+      // All wrong - low ability
+      console.log(`[IRT Debug] Zero score (0/${totalQuestions}), ability = -3.0`);
+      return -3.0;
     }
     
     let ability = 0; // Initial estimate
@@ -42,7 +59,7 @@ class IRTService {
         // First derivative (score function)
         firstDerivative += discrimination * (response - prob);
 
-        // Second derivative (information function)
+        // Second derivative (information function) - NOTE: This is negative!
         secondDerivative -= discrimination * discrimination * prob * (1 - prob);
       }
 
@@ -52,8 +69,12 @@ class IRTService {
       }
 
       // Newton-Raphson update
-      const delta = firstDerivative / Math.abs(secondDerivative);
+      // Since secondDerivative is negative (information function), we subtract
+      const delta = -firstDerivative / secondDerivative;
       ability += delta;
+      
+      // Constrain ability to reasonable bounds (-4 to +4)
+      ability = Math.max(-4, Math.min(4, ability));
 
       // Check convergence
       if (Math.abs(delta) < this.tolerance) {
@@ -61,6 +82,9 @@ class IRTService {
       }
     }
 
+    // Final bounds check
+    ability = Math.max(-3, Math.min(3, ability));
+    console.log(`[IRT Debug] Final ability after MLE: ${ability.toFixed(2)}`);
     return ability;
   }
 
@@ -145,13 +169,30 @@ class IRTService {
       };
     }
     
-    const responses = answers.map((answer, index) => {
-      const question = questions[index];
+    // Build responses array ONLY for MCQ questions (must match mcqQuestions length)
+    const responses = [];
+    console.log(`[IRT Debug] Building responses from ${questions.length} total questions, ${mcqQuestions.length} MCQs`);
+    
+    for (let i = 0; i < questions.length; i++) {
+      const question = questions[i];
       if (question && question.type === 'mcq') {
-        return answer.answer === question.correctAnswer ? 1 : 0;
+        const answer = answers[i];
+        const isCorrect = answer && answer.answer === question.correctAnswer ? 1 : 0;
+        console.log(`[IRT Debug] Q${i}: student answer=${answer?.answer}, correct=${question.correctAnswer}, isCorrect=${isCorrect}`);
+        responses.push(isCorrect);
       }
-      return 0;
-    });
+    }
+    
+    // Verify responses and questions match
+    if (responses.length !== mcqQuestions.length) {
+      console.error(`[IRT Debug] Mismatch: ${responses.length} responses vs ${mcqQuestions.length} MCQ questions`);
+      return {
+        scoredAnswers: answers,
+        ability: undefined,
+        totalScore: answers.reduce((sum, a) => sum + (a.score || 0), 0),
+        maxScore: answers.reduce((sum, a) => sum + (a.maxScore || 0), 0)
+      };
+    }
 
     const ability = this.estimateAbility(responses, mcqQuestions);
     

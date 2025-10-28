@@ -8,11 +8,12 @@ const __dirname = path.dirname(__filename);
 class PythonEvaluators {
   constructor() {
     this.pythonDir = path.join(__dirname, '../python');
-    this.timeout = 10000; // 10 seconds timeout (reduced from 60s)
+    this.defaultTimeout = 60000; // 60 seconds default timeout (increased for T5)
+    this.batchTimeout = 180000; // 3 minutes for batch operations
   }
 
   // Execute Python script with JSON input/output
-  async executePythonScript(scriptName, inputData) {
+  async executePythonScript(scriptName, inputData, customTimeout = null) {
     return new Promise((resolve, reject) => {
       const scriptPath = path.join(this.pythonDir, scriptName);
       const python = spawn('python', [scriptPath]);
@@ -33,6 +34,7 @@ class PythonEvaluators {
       });
 
       python.on('close', (code) => {
+        if (timeoutHandle) clearTimeout(timeoutHandle);
         if (code === 0 && stdout) {
           try {
             const result = JSON.parse(stdout);
@@ -46,14 +48,16 @@ class PythonEvaluators {
       });
 
       python.on('error', (error) => {
+        if (timeoutHandle) clearTimeout(timeoutHandle);
         reject(new Error(`Failed to start Python: ${error.message}`));
       });
 
-      // Timeout handler
-      setTimeout(() => {
+      // Timeout handler with configurable duration
+      const timeout = customTimeout || this.defaultTimeout;
+      const timeoutHandle = setTimeout(() => {
         python.kill();
-        reject(new Error('Python script timeout'));
-      }, this.timeout);
+        reject(new Error(`Python script timeout after ${timeout/1000}s`));
+      }, timeout);
     });
   }
 
@@ -79,7 +83,7 @@ class PythonEvaluators {
       const result = await this.executePythonScript('irt_evaluator.py', {
         mode: 'batch',
         responseMatrix,
-      });
+      }, this.batchTimeout); // Use longer timeout for batch operations
       return result;
     } catch (error) {
       console.error('Batch IRT estimation error:', error);

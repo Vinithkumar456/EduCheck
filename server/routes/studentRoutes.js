@@ -202,9 +202,11 @@ router.post('/attempts/:attemptId/proctoring', protect, student, async (req, res
   }
 });
 
-// Submit test
+// Submit test (async evaluation)
 router.post('/attempts/:attemptId/submit', protect, student, async (req, res) => {
   try {
+    const { proctoringData, async: asyncEval } = req.body;
+    
     // Fetch attempt without populate first to check permissions
     let attempt = await TestAttempt.findById(req.params.attemptId);
 
@@ -220,12 +222,73 @@ router.post('/attempts/:attemptId/submit', protect, student, async (req, res) =>
       return res.status(400).json({ message: 'Test is not in progress' });
     }
 
+    // Save proctoring data BEFORE refetch (CRITICAL!)
+    const savedProctoringDataFromRequest = proctoringData;
+
     // Now populate test for evaluation
     attempt = await TestAttempt.findById(req.params.attemptId).populate('test');
 
     attempt.endTime = new Date();
     attempt.status = 'completed';
+    
+    // Store proctoring data if provided (AFTER refetch!)
+    if (savedProctoringDataFromRequest) {
+      const proctoringData = savedProctoringDataFromRequest;
+      const violations = proctoringData.violations || [];
+      const screenshots = proctoringData.screenshots || [];
+      const tabSwitches = proctoringData.tabSwitches || 0;
+      const faceDetectionLogs = proctoringData.faceDetectionLogs || [];
+      const attentionLogs = proctoringData.attentionLogs || [];
+      
+      attempt.proctoringData = {
+        violations,
+        screenshots,
+        tabSwitches,
+        faceDetectionLogs,
+        attentionLogs
+      };
+      
+      // Calculate proctoring score based on violations
+      let proctoringScore = 100;
+      const deductions = { low: 2, medium: 5, high: 10 };
+      
+      violations.forEach(violation => {
+        const severity = violation.severity || 'low';
+        proctoringScore = Math.max(0, proctoringScore - deductions[severity]);
+      });
+      
+      attempt.proctoringScore = proctoringScore;
+      
+      console.log('📊 Proctoring data stored:', {
+        violations: violations.length,
+        screenshots: screenshots.length,
+        tabSwitches: tabSwitches,
+        proctoringScore: proctoringScore
+      });
+    }
 
+    // If async evaluation requested, save immediately and evaluate in background
+    if (asyncEval === true) {
+      attempt.status = 'evaluating';
+      attempt.endTime = new Date();
+      attempt.markModified('proctoringData');
+      await attempt.save();
+      
+      console.log('⚡ Async evaluation mode - returning immediately');
+      
+      // Start evaluation in background (don't await)
+      evaluateTestInBackground(req.params.attemptId, savedProctoringDataFromRequest).catch(err => {
+        console.error('Background evaluation error:', err);
+      });
+      
+      return res.json({ 
+        message: 'Test submitted successfully! Results will be available shortly.',
+        status: 'evaluating',
+        attemptId: attempt._id
+      });
+    }
+
+    // Synchronous evaluation (original behavior)
     // Evaluate answers
     const test = attempt.test;
     let totalScore = 0;
@@ -353,13 +416,23 @@ router.post('/attempts/:attemptId/submit', protect, student, async (req, res) =>
     attempt.totalScore = totalScore;
     attempt.status = 'evaluated';
 
-    // Flag if proctoring score is too low
-    if (attempt.proctoringScore < 50) {
+    // Flag if proctoring score is too low AND there are actual violations
+    const hasViolations = attempt.proctoringData && 
+                         attempt.proctoringData.violations && 
+                         attempt.proctoringData.violations.length > 0;
+    
+    if (attempt.proctoringScore < 50 && hasViolations) {
       attempt.status = 'flagged';
+      console.log(`🚨 Flagged: Score ${attempt.proctoringScore}/100 with ${attempt.proctoringData.violations.length} violations`);
     }
 
     // Mark modified paths to ensure Mongoose saves them
     attempt.markModified('answers');
+    attempt.markModified('proctoringData');  // ← IMPORTANT: Mark proctoring data as modified
+    
+    // Save proctoring data for retry logic
+    const savedProctoringData = attempt.proctoringData;
+    const savedProctoringScore = attempt.proctoringScore;
     
     // Save with retry logic for version conflicts
     let saveSuccess = false;
@@ -370,7 +443,15 @@ router.post('/attempts/:attemptId/submit', protect, student, async (req, res) =>
       try {
         await attempt.save();
         saveSuccess = true;
-        console.log('Test attempt saved successfully');
+        console.log('✅ Test attempt saved successfully with proctoring data');
+        
+        // Verify proctoring data was actually saved
+        console.log('🔍 Verification - Proctoring data in saved document:', {
+          hasData: !!attempt.proctoringData,
+          violations: attempt.proctoringData?.violations?.length || 0,
+          screenshots: attempt.proctoringData?.screenshots?.length || 0,
+          score: attempt.proctoringScore
+        });
       } catch (saveError) {
         lastError = saveError;
         if (saveError.name === 'VersionError' && retries > 1) {
@@ -381,6 +462,11 @@ router.post('/attempts/:attemptId/submit', protect, student, async (req, res) =>
           
           // Refetch the document
           attempt = await TestAttempt.findById(req.params.attemptId).populate('test');
+          
+          // Reapply proctoring data (CRITICAL!)
+          attempt.proctoringData = savedProctoringData;
+          attempt.proctoringScore = savedProctoringScore;
+          attempt.markModified('proctoringData');
           
           // Reapply all changes
           attempt.endTime = new Date();
@@ -531,5 +617,186 @@ Keep the feedback constructive, specific, and encouraging.
     });
   }
 });
+
+// Get leaderboard for a test
+router.get('/tests/:id/leaderboard', protect, student, async (req, res) => {
+  try {
+    const { filter } = req.query;
+    const testId = req.params.id;
+
+    // Get all evaluated attempts for this test
+    let attempts = await TestAttempt.find({
+      test: testId,
+      status: { $in: ['evaluated', 'flagged'] }
+    })
+      .populate('student', 'name email')
+      .sort({ totalScore: -1, irtAbility: -1 }); // Sort by score, then by ability
+
+    // Calculate rankings
+    attempts = attempts.map((attempt, index) => ({
+      _id: attempt._id,
+      rank: index + 1,
+      studentId: attempt.student._id,
+      studentName: attempt.student.name,
+      studentEmail: attempt.student.email,
+      totalScore: attempt.totalScore,
+      maxScore: attempt.maxScore,
+      irtAbility: attempt.irtAbility,
+      status: attempt.status,
+      submittedAt: attempt.submittedAt
+    }));
+
+    // Apply filters
+    if (filter === 'top10') {
+      attempts = attempts.slice(0, 10);
+    } else if (filter === 'myRank') {
+      const myAttempt = attempts.find(a => a.studentId.toString() === req.user._id.toString());
+      if (myAttempt) {
+        const myRank = myAttempt.rank;
+        // Show 5 above and 5 below current user
+        const startIndex = Math.max(0, myRank - 6);
+        const endIndex = Math.min(attempts.length, myRank + 5);
+        attempts = attempts.slice(startIndex, endIndex);
+      }
+    }
+
+    res.json(attempts);
+  } catch (error) {
+    console.error('Error fetching leaderboard:', error);
+    res.status(500).json({ message: error.message });
+  }
+});
+
+// Background evaluation function
+async function evaluateTestInBackground(attemptId, proctoringData) {
+  console.log(`🔄 Starting background evaluation for attempt ${attemptId}`);
+  
+  try {
+    // Refetch attempt with test populated
+    let attempt = await TestAttempt.findById(attemptId).populate('test');
+    
+    if (!attempt) {
+      console.error('Attempt not found for background evaluation');
+      return;
+    }
+    
+    // Restore proctoring data
+    if (proctoringData) {
+      const violations = proctoringData.violations || [];
+      const screenshots = proctoringData.screenshots || [];
+      const tabSwitches = proctoringData.tabSwitches || 0;
+      const faceDetectionLogs = proctoringData.faceDetectionLogs || [];
+      const attentionLogs = proctoringData.attentionLogs || [];
+      
+      attempt.proctoringData = {
+        violations,
+        screenshots,
+        tabSwitches,
+        faceDetectionLogs,
+        attentionLogs
+      };
+      
+      // Calculate proctoring score
+      let proctoringScore = 100;
+      const deductions = { low: 2, medium: 5, high: 10 };
+      violations.forEach(violation => {
+        const severity = violation.severity || 'low';
+        proctoringScore = Math.max(0, proctoringScore - deductions[severity]);
+      });
+      attempt.proctoringScore = proctoringScore;
+    }
+    
+    // Evaluate answers (same logic as sync version)
+    const test = attempt.test;
+    let totalScore = 0;
+    
+    for (let i = 0; i < attempt.answers.length; i++) {
+      const answer = attempt.answers[i];
+      const question = test.questions.find(q => q._id.toString() === answer.questionId.toString());
+      
+      if (!question) continue;
+      
+      if (answer.answer === null || answer.answer === undefined || answer.answer === '') {
+        answer.score = 0;
+        answer.feedback = 'Not answered';
+        answer.evaluationMethod = 'not-answered';
+        continue;
+      }
+      
+      // Evaluate based on question type
+      let result;
+      if (question.type === 'mcq') {
+        result = await evaluateMCQ(answer, question);
+      } else if (question.type === 'coding') {
+        result = await evaluateCoding(answer, question);
+      } else if (question.type === 'essay') {
+        result = await evaluateEssay(answer, question);
+      }
+      
+      if (result) {
+        answer.score = result.score;
+        answer.feedback = result.feedback;
+        answer.evaluationMethod = result.evaluationMethod;
+        totalScore += result.score;
+      }
+    }
+    
+    attempt.totalScore = totalScore;
+    attempt.status = 'evaluated';
+    
+    // Flag if proctoring score is too low AND there are violations
+    const hasViolations = attempt.proctoringData?.violations?.length > 0;
+    if (attempt.proctoringScore < 50 && hasViolations) {
+      attempt.status = 'flagged';
+    }
+    
+    attempt.markModified('answers');
+    attempt.markModified('proctoringData');
+    
+    await attempt.save();
+    
+    console.log(`✅ Background evaluation completed for attempt ${attemptId}`);
+    
+    // Verify proctoring data was saved
+    console.log('🔍 Background verification - Proctoring data saved:', {
+      violations: attempt.proctoringData?.violations?.length || 0,
+      screenshots: attempt.proctoringData?.screenshots?.length || 0,
+      score: attempt.proctoringScore
+    });
+  } catch (error) {
+    console.error(`❌ Background evaluation failed for attempt ${attemptId}:`, error);
+    
+    // Mark as error
+    try {
+      const attempt = await TestAttempt.findById(attemptId);
+      if (attempt) {
+        attempt.status = 'error';
+        await attempt.save();
+      }
+    } catch (saveError) {
+      console.error('Failed to mark attempt as error:', saveError);
+    }
+  }
+}
+
+// Helper functions (reuse existing evaluation logic)
+async function evaluateMCQ(answer, question) {
+  const isCorrect = answer.answer === question.correctAnswer;
+  return {
+    score: isCorrect ? question.points : 0,
+    feedback: isCorrect ? 'Correct' : `Incorrect. Correct answer: ${question.correctAnswer}`,
+    evaluationMethod: 'rule-based'
+  };
+}
+
+async function evaluateCoding(answer, question) {
+  const codingEvaluator = (await import('../services/codingEvaluator.js')).default;
+  return await codingEvaluator.evaluateCode(answer.answer, question);
+}
+
+async function evaluateEssay(answer, question) {
+  const essayEvaluator = (await import('../services/essayEvaluator.js')).default;
+  return await essayEvaluator.evaluateEssay(answer.answer, question);
+}
 
 export default router;

@@ -6,6 +6,7 @@ import Navbar from '../../components/Navbar';
 const TestList = () => {
   const [tests, setTests] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [updatingIRT, setUpdatingIRT] = useState(null); // Track which test is updating IRT
 
   useEffect(() => {
     fetchTests();
@@ -36,13 +37,31 @@ const TestList = () => {
   };
 
   const handleUpdateIRT = async (testId) => {
+    // Prevent multiple simultaneous updates
+    if (updatingIRT) {
+      alert('Please wait for the current IRT update to complete');
+      return;
+    }
+    
     try {
-      await axios.post(`/api/teacher/tests/${testId}/update-irt`);
-      alert('IRT parameters updated successfully!');
+      setUpdatingIRT(testId);
+      const response = await axios.post(`/api/teacher/tests/${testId}/update-irt`);
+      
+      // Show detailed success message
+      const { studentsAnalyzed, studentsRescored } = response.data;
+      alert(
+        `IRT parameters updated successfully!\n\n` +
+        `✓ Analyzed ${studentsAnalyzed} student responses\n` +
+        `✓ Rescored ${studentsRescored} existing students with new parameters\n` +
+        `✓ All students now have fair, calibrated scores`
+      );
       fetchTests();
     } catch (error) {
       console.error('Error updating IRT:', error);
-      alert('Failed to update IRT parameters');
+      const errorMsg = error.response?.data?.message || 'Failed to update IRT parameters';
+      alert(errorMsg);
+    } finally {
+      setUpdatingIRT(null);
     }
   };
 
@@ -145,24 +164,37 @@ const TestList = () => {
                           </div>
                         </div>
                       </div>
-                      <div className="flex space-x-3 mt-4">
+                      <div className="flex flex-wrap gap-3 mt-4">
                         <Link
                           to={`/teacher/tests/${test._id}/results`}
                           className="bg-primary-600 hover:bg-primary-700 text-white px-4 py-2 rounded-md text-sm font-medium transition"
                         >
-                          View Results
+                          📊 View Results
+                        </Link>
+                        <Link
+                          to={`/teacher/tests/${test._id}/analytics`}
+                          className="bg-purple-600 hover:bg-purple-700 text-white px-4 py-2 rounded-md text-sm font-medium transition"
+                        >
+                          📈 Analytics
                         </Link>
                         <button
                           onClick={() => handleUpdateIRT(test._id)}
-                          className="bg-blue-500 hover:bg-blue-600 text-white px-4 py-2 rounded-md text-sm font-medium transition"
+                          disabled={updatingIRT !== null}
+                          className={`px-4 py-2 rounded-md text-sm font-medium transition ${
+                            updatingIRT === test._id
+                              ? 'bg-blue-400 cursor-wait'
+                              : updatingIRT
+                              ? 'bg-gray-400 cursor-not-allowed'
+                              : 'bg-blue-500 hover:bg-blue-600'
+                          } text-white`}
                         >
-                          Update IRT
+                          {updatingIRT === test._id ? '⏳ Updating...' : '🔄 Update IRT'}
                         </button>
                         <button
                           onClick={() => handleDelete(test._id)}
                           className="bg-red-500 hover:bg-red-600 text-white px-4 py-2 rounded-md text-sm font-medium transition"
                         >
-                          Delete
+                          🗑️ Delete
                         </button>
                       </div>
                     </div>

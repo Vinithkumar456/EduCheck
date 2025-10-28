@@ -171,41 +171,91 @@ IMPROVEMENTS:
   // Main evaluation method with weighted scoring
   async evaluateEssay(essay, question, method = 'combined') {
     if (method === 'combined') {
-      // Combined evaluation: SBERT (40%) + T5/Gemini (40%) + Keyword (20%)
+      // Combined evaluation: SBERT (30%) + T5 (20%) + Gemini (30%) + Keyword (20%)
       try {
+        // Try Python T5 evaluation first
+        let t5Result = null;
+        try {
+          console.log('🔄 Attempting Python T5 evaluation...');
+          t5Result = await pythonEvaluators.evaluateEssay(essay, question);
+          console.log('✅ Python T5 evaluation successful:', {
+            hasResult: !!t5Result,
+            hasError: !!t5Result?.error,
+            score: t5Result?.score
+          });
+        } catch (t5Error) {
+          console.error('❌ Python T5 evaluation failed:', t5Error.message);
+          console.log('⚠️ Falling back to SBERT + Gemini only');
+        }
+        
         const sbertResult = this.evaluateWithSBERT(essay, question);
         const geminiResult = await this.evaluateWithT5(essay, question);
         
         // Weighted average
-        const weights = {
-          sbert: 0.4,
-          gemini: 0.4,
-          keyword: 0.2
-        };
+        let finalScore, feedback;
         
-        const finalScore = (
-          sbertResult.points * weights.sbert +
-          geminiResult.points * weights.gemini +
-          sbertResult.points * weights.keyword // SBERT includes keyword analysis
-        );
-        
-        const feedback = [
-          '=== Combined Evaluation ===',
-          '',
-          '📊 SBERT Analysis (40%):',
-          ...sbertResult.feedback,
-          '',
-          '🤖 Gemini AI Analysis (40%):',
-          ...(Array.isArray(geminiResult.feedback) ? geminiResult.feedback : [geminiResult.feedback]),
-          '',
-          `Final Score: ${finalScore.toFixed(2)}/${question.points}`
-        ];
+        if (t5Result && !t5Result.error) {
+          // With T5: SBERT (30%) + T5 (20%) + Gemini (30%) + Keyword (20%)
+          const weights = {
+            sbert: 0.3,
+            t5: 0.2,
+            gemini: 0.3,
+            keyword: 0.2
+          };
+          
+          finalScore = (
+            sbertResult.points * weights.sbert +
+            t5Result.score * weights.t5 +
+            geminiResult.points * weights.gemini +
+            sbertResult.points * weights.keyword
+          );
+          
+          feedback = [
+            '=== Combined Evaluation (SBERT + T5 + Gemini) ===',
+            '',
+            '📊 SBERT Analysis (30%):',
+            ...sbertResult.feedback,
+            '',
+            '🤖 T5 Analysis (20%):',
+            t5Result.feedback,
+            '',
+            '🌟 Gemini AI Analysis (30%):',
+            ...(Array.isArray(geminiResult.feedback) ? geminiResult.feedback : [geminiResult.feedback]),
+            '',
+            `Final Score: ${finalScore.toFixed(2)}/${question.points}`
+          ];
+        } else {
+          // Without T5: SBERT (40%) + Gemini (40%) + Keyword (20%)
+          const weights = {
+            sbert: 0.4,
+            gemini: 0.4,
+            keyword: 0.2
+          };
+          
+          finalScore = (
+            sbertResult.points * weights.sbert +
+            geminiResult.points * weights.gemini +
+            sbertResult.points * weights.keyword
+          );
+          
+          feedback = [
+            '=== Combined Evaluation (SBERT + Gemini) ===',
+            '',
+            '📊 SBERT Analysis (40%):',
+            ...sbertResult.feedback,
+            '',
+            '🤖 Gemini AI Analysis (40%):',
+            ...(Array.isArray(geminiResult.feedback) ? geminiResult.feedback : [geminiResult.feedback]),
+            '',
+            `Final Score: ${finalScore.toFixed(2)}/${question.points}`
+          ];
+        }
         
         return {
           score: finalScore,
           maxScore: question.points,
           feedback: feedback.join('\n'),
-          evaluationMethod: 'combined'
+          evaluationMethod: t5Result ? 'sbert+t5+gemini' : 'sbert+gemini'
         };
       } catch (error) {
         console.error('Combined evaluation error:', error);

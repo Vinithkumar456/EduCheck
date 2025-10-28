@@ -11,6 +11,8 @@ import StudentDashboard from './pages/student/StudentDashboard';
 import CreateTest from './pages/teacher/CreateTest';
 import TestList from './pages/teacher/TestList';
 import TestResults from './pages/teacher/TestResults';
+import TestAnalytics from './pages/teacher/TestAnalytics';
+import ProctoringReview from './pages/teacher/ProctoringReview';
 import AvailableTests from './pages/student/AvailableTests';
 import TakeTest from './pages/student/TakeTest';
 import MyResults from './pages/student/MyResults';
@@ -65,6 +67,22 @@ function App() {
             element={
               <PrivateRoute role="teacher">
                 <TestResults />
+              </PrivateRoute>
+            }
+          />
+          <Route
+            path="/teacher/tests/:testId/analytics"
+            element={
+              <PrivateRoute role="teacher">
+                <TestAnalytics />
+              </PrivateRoute>
+            }
+          />
+          <Route
+            path="/teacher/tests/:testId/attempts/:attemptId/review"
+            element={
+              <PrivateRoute role="teacher">
+                <ProctoringReview />
               </PrivateRoute>
             }
           />
